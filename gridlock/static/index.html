@@ -14,6 +14,7 @@
     <nav>
       <button id="tab-battle" class="tab active">Battle</button>
       <button id="tab-history" class="tab">History &amp; Replay</button>
+      <button id="btn-help" class="tab" title="How to play">? How to Play</button>
     </nav>
     <div id="status-strip" aria-live="polite">
       <span id="status-turn">—</span>
@@ -111,6 +112,61 @@
       </div>
     </section>
   </main>
+
+  <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="help-title">How to Play</h2>
+        <button id="btn-help-close" class="modal-close" aria-label="Close instructions">✕</button>
+      </div>
+      <div class="modal-body">
+        <h3>Objective</h3>
+        <p>Defeat the red AI force. You win by <b>eliminating every enemy unit</b>, or by
+          <b>holding a 🚩 capture point</b> at the end of <b><span id="help-hold-turns">2</span></b>
+          of your turns.</p>
+
+        <h3>Your Turn</h3>
+        <p>You command the <span class="help-swatch blue"></span> <b>blue</b> units at the
+          bottom of the board. Each unit has <b>2 action points</b>: one to move and one to
+          attack, in either order.</p>
+        <ol>
+          <li>Click one of your units to select it.</li>
+          <li><b>Blue tiles</b> are legal moves; <b>red-outlined</b> enemies can be attacked.</li>
+          <li>Confirm an attack when the preview appears.</li>
+          <li>Press <b>End Turn</b> when you are done; the AI then takes its turn.</li>
+        </ol>
+        <p><b>Wait</b> skips a unit. <b>Undo</b> reverts your last action during your turn.</p>
+
+        <h3>Units</h3>
+        <table>
+          <thead>
+            <tr><th>Unit</th><th>HP</th><th>Move</th><th>Range</th><th>Power</th><th>Armor</th></tr>
+          </thead>
+          <tbody id="help-units"></tbody>
+        </table>
+
+        <h3>Terrain</h3>
+        <ul>
+          <li><b>Open Ground</b> — no bonus.</li>
+          <li><b>Forest 🌲</b> — you take 2 less damage while standing here.</li>
+          <li><b>High Ground ⬆️</b> — you deal 2 extra damage when attacking from here.</li>
+          <li><b>Mountain ⛰️ / Water 〰️</b> — impassable.</li>
+          <li><b>Capture Point 🚩</b> — hold it at the end of your turn to win.</li>
+        </ul>
+
+        <h3>Tips</h3>
+        <ul>
+          <li>Snipers have range 2–4: they <b>cannot</b> hit adjacent enemies.</li>
+          <li>Hover any tile for terrain details and a damage preview before attacking.</li>
+          <li>Keyboard: arrow keys move the cursor, <b>Enter</b> selects, <b>Esc</b> clears.</li>
+          <li>Your match is saved automatically and resumes when you come back.</li>
+        </ul>
+      </div>
+      <div class="modal-foot">
+        <button id="btn-help-start" class="primary">Got it, let's play</button>
+      </div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

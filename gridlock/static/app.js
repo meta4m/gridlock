@@ -159,6 +159,65 @@ function renderBoardOverlay() {
 }
 
 /* ------------------------------------------------------------------ */
+/* How to Play                                                        */
+/* ------------------------------------------------------------------ */
+
+const HELP_SEEN_KEY = "gridlock.helpSeen";
+let helpReturnFocus = null;
+
+function renderHelpContent() {
+  if (!state.config) return;
+  const holdEl = $("#help-hold-turns");
+  if (holdEl) holdEl.textContent = String(state.config.hold_turns_to_win ?? 2);
+  const tbody = $("#help-units");
+  if (!tbody) return;
+  tbody.innerHTML = Object.entries(state.config.unit_stats)
+    .map(([kind, s]) => {
+      const range =
+        s.min_range === s.max_range ? `${s.min_range}` : `${s.min_range}–${s.max_range}`;
+      return (
+        `<tr><td>${UNIT_ICONS[kind] || ""} ${UNIT_LABELS[kind] || kind}</td>` +
+        `<td>${s.max_hp}</td><td>${s.move}</td><td>${range}</td>` +
+        `<td>${s.power}</td><td>${s.armor}</td></tr>`
+      );
+    })
+    .join("");
+}
+
+function openHelp() {
+  const modal = $("#help-modal");
+  if (!modal || !modal.classList.contains("hidden")) return;
+  helpReturnFocus = document.activeElement;
+  modal.classList.remove("hidden");
+  const close = $("#btn-help-close");
+  if (close) close.focus();
+}
+
+function closeHelp() {
+  const modal = $("#help-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  try {
+    localStorage.setItem(HELP_SEEN_KEY, "1");
+  } catch {
+    /* storage may be blocked; the panel just reappears next time */
+  }
+  if (helpReturnFocus && typeof helpReturnFocus.focus === "function") {
+    helpReturnFocus.focus();
+  }
+}
+
+function maybeShowHelp() {
+  let seen = null;
+  try {
+    seen = localStorage.getItem(HELP_SEEN_KEY);
+  } catch {
+    /* ignore */
+  }
+  if (!seen) openHelp();
+}
+
+/* ------------------------------------------------------------------ */
 /* Board rendering                                                     */
 /* ------------------------------------------------------------------ */
 
@@ -870,6 +929,7 @@ async function init() {
     opt.textContent = m.label;
     mapSel.appendChild(opt);
   }
+  renderHelpContent();
 
   $("#btn-new").addEventListener("click", startMatch);
   $("#btn-endturn").addEventListener("click", endTurn);
@@ -881,6 +941,16 @@ async function init() {
     renderBoard();
   });
   $("#board").addEventListener("keydown", onBoardKey);
+
+  $("#btn-help").addEventListener("click", openHelp);
+  $("#btn-help-close").addEventListener("click", closeHelp);
+  $("#btn-help-start").addEventListener("click", closeHelp);
+  $("#help-modal").addEventListener("click", (ev) => {
+    if (ev.target === $("#help-modal")) closeHelp();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") closeHelp();
+  });
 
   $("#tab-battle").addEventListener("click", () => showTab("battle"));
   $("#tab-history").addEventListener("click", () => showTab("history"));
@@ -903,6 +973,7 @@ async function init() {
 
   renderBoard();
   await resumeLatestMatch();
+  maybeShowHelp();
 }
 
 init().catch((err) => {
