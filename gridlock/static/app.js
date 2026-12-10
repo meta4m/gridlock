@@ -1,0 +1,674 @@
+/* Gridlock frontend — vanilla JS, no bundler.
+ *
+ * The backend is the source of truth: the client asks the server for legal
+ * orders (moves/attacks/damage previews) and submits actions; every response
+ * re-renders the board from authoritative state.
+ */
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+
+const TERRAIN_DECOR = {
+  PLAIN: "",
+  FOREST: "🌲",
+  MOUNTAIN: "⛰️",
+  WATER: "〰️",
+  HIGHLAND: "⬆️",
+  OBJECTIVE: "🚩",
+};
+
+const UNIT_ICONS = { VANGUARD: "🪖", SNIPER: "🎯", TANK: "🛡️" };
+const UNIT_LABELS = { VANGUARD: "Vanguard", SNIPER: "Sniper", TANK: "Heavy Tank" };
+
+const state = {
+  config: null,
+  match: null,          // current battle match payload
+  orders: null,         // orders for the selected unit
+  selectedId: null,     // selected unit id
+  pendingAttack: null,  // {attackerId, targetId, damage, lethal}
+  unitStats: {},
+  // replay
+  replay: { matchId: null, step: 0, total: 0, snapshot: null, auto: null },
+};
+
+/* ------------------------------------------------------------------ */
+/* API helpers                                                         */
+/* ------------------------------------------------------------------ */
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  let body = null;
+  try { body = await res.json(); } catch { /* no body */ }
+  if (!res.ok) {
+    const detail = body && body.detail ? body.detail : `HTTP ${res.status}`;
+    throw new Error(detail);
+  }
+  return body;
+}
+
+/* ------------------------------------------------------------------ */
+/* Board rendering                                                     */
+/* ------------------------------------------------------------------ */
+
+function hpClass(fraction) {
+  if (fraction <= 0.34) return "hp-low";
+  if (fraction <= 0.67) return "hp-mid";
+  return "";
+}
+
+function buildCell(match, r, c) {
+  const terrain = match.terrain[r][c];
+  const cell = document.createElement("div");
+  cell.className = `cell terrain-${terrain}`;
+  cell.dataset.r = r;
+  cell.dataset.c = c;
+
+  const decor = TERRAIN_DECOR[terrain];
+  if (decor) {
+    const d = document.createElement("span");
+    d.className = "deco";
+    d.textContent = decor;
+    cell.appendChild(d);
+  }
+
+  const unit = match.units.find((u) => u.hp > 0 && u.r === r && u.c === c);
+  if (unit) cell.appendChild(buildUnit(unit));
+
+  cell.addEventListener("click", () => onCellClick(r, c));
+  cell.addEventListener("mouseenter", (ev) => onCellHover(ev, r, c));
+  cell.addEventListener("mousemove", (ev) => moveTooltip(ev));
+  cell.addEventListener("mouseleave", hideTooltip);
+  return cell;
+}
+
+function buildUnit(unit) {
+  const el = document.createElement("div");
+  el.className = `unit side-${unit.side}`;
+  if (unit.ap === 0 && unit.side === "PLAYER") el.classList.add("exhausted");
+  el.textContent = UNIT_ICONS[unit.kind] || "?";
+
+  const frac = unit.hp / unit.max_hp;
+  const bar = document.createElement("div");
+  bar.className = "hpbar";
+  const fill = document.createElement("div");
+  fill.className = hpClass(frac);
+  fill.style.width = `${Math.max(0, frac) * 100}%`;
+  bar.appendChild(fill);
+  el.appendChild(bar);
+
+  if (unit.side === "PLAYER") {
+    const dots = document.createElement("div");
+    dots.className = "ap-dots";
+    for (let i = 0; i < 2; i++) {
+      const dot = document.createElement("div");
+      dot.className = "ap-dot" + (i < unit.ap ? "" : " spent");
+      dots.appendChild(dot);
+    }
+    el.appendChild(dots);
+  }
+  return el;
+}
+
+function renderBoard() {
+  const match = state.match;
+  const board = $("#board");
+  board.innerHTML = "";
+  if (!match) return;
+  board.style.gridTemplateColumns = `repeat(${match.width}, auto)`;
+
+  const moveTiles = new Set(
+    (state.orders ? state.orders.moves : []).map((m) => `${m.r},${m.c}`)
+  );
+  const attackTargets = new Set(
+    (state.orders ? state.orders.attacks : []).map((a) => a.target_id)
+  );
+
+  for (let r = 0; r < match.height; r++) {
+    for (let c = 0; c < match.width; c++) {
+      const cell = buildCell(match, r, c);
+      const key = `${r},${c}`;
+      if (moveTiles.has(key)) cell.classList.add("hl-move");
+      const unit = match.units.find((u) => u.hp > 0 && u.r === r && u.c === c);
+      if (unit && attackTargets.has(unit.id)) cell.classList.add("hl-attack");
+      if (state.selectedId && unit && unit.id === state.selectedId) {
+        cell.classList.add("hl-selected");
+      }
+      board.appendChild(cell);
+    }
+  }
+  renderHud();
+}
+
+/* ------------------------------------------------------------------ */
+/* HUD                                                                 */
+/* ------------------------------------------------------------------ */
+
+function renderHud() {
+  const match = state.match;
+  const turnEl = $("#status-turn");
+  const phaseEl = $("#status-phase");
+  const holdsEl = $("#status-holds");
+  const infoEl = $("#match-info");
+
+  if (!match) {
+    turnEl.textContent = "—";
+    phaseEl.textContent = "";
+    holdsEl.textContent = "";
+    infoEl.textContent = "Start a match to play.";
+    $("#btn-endturn").disabled = true;
+    $("#btn-undo").disabled = true;
+    $("#btn-wait").disabled = true;
+    return;
+  }
+
+  turnEl.textContent = `Turn ${match.turn}`;
+  if (match.winner) {
+    phaseEl.textContent = match.winner === "PLAYER" ? "🏆 PLAYER WINS" : "💀 AI WINS";
+  } else {
+    phaseEl.textContent = match.phase === "PLAYER" ? "Your move" : "AI thinking…";
+  }
+  const holdBits = [];
+  if (match.player_hold > 0) holdBits.push(`You hold ${match.player_hold}/${match.hold_turns_to_win}`);
+  if (match.ai_hold > 0) holdBits.push(`AI holds ${match.ai_hold}/${match.hold_turns_to_win}`);
+  holdsEl.textContent = holdBits.join(" · ");
+
+  infoEl.innerHTML =
+    `Map: <b>${match.map_name}</b> · AI: <b>${match.difficulty}</b><br>` +
+    `Win by eliminating all enemies or holding an objective ` +
+    `(${match.hold_turns_to_win} turns).`;
+
+  const playerTurn = match.phase === "PLAYER" && !match.winner;
+  $("#btn-endturn").disabled = !playerTurn;
+  $("#btn-undo").disabled = !playerTurn || !match.can_undo;
+
+  renderUnitCard();
+  renderLog();
+}
+
+function renderUnitCard() {
+  const card = $("#unit-card");
+  const match = state.match;
+  if (!match) { card.textContent = "Start a match."; return; }
+  const unit = match.units.find((u) => u.id === state.selectedId && u.hp > 0);
+  if (!unit) {
+    card.innerHTML = '<span class="muted">Select one of your units (blue).</span>';
+    $("#btn-wait").disabled = true;
+    return;
+  }
+  const s = state.unitStats[unit.kind] || {};
+  card.innerHTML =
+    `<div class="uc-name">${UNIT_ICONS[unit.kind]} ${UNIT_LABELS[unit.kind]} ` +
+    `<span class="muted">(${unit.id})</span></div>` +
+    `<div class="uc-stats">` +
+    `<span>HP</span><b>${unit.hp}/${unit.max_hp}</b>` +
+    `<span>AP</span><b>${unit.ap}/2</b>` +
+    `<span>Move</span><b>${s.move ?? "?"}</b>` +
+    `<span>Range</span><b>${s.min_range ?? "?"}–${s.max_range ?? "?"}</b>` +
+    `<span>Power</span><b>${s.power ?? "?"}</b>` +
+    `<span>Armor</span><b>${s.armor ?? "?"}</b>` +
+    `</div>`;
+  const playerTurn = match.phase === "PLAYER" && !match.winner;
+  $("#btn-wait").disabled =
+    !playerTurn || unit.side !== "PLAYER" || unit.ap < 1;
+}
+
+function renderLog() {
+  const list = $("#log-list");
+  list.innerHTML = "";
+  if (!state.match) return;
+  for (const entry of state.match.log) {
+    const li = document.createElement("li");
+    li.textContent = entry.text;
+    const t = entry.text;
+    if (t.includes("attacks")) li.className = "log-attack";
+    if (t.includes("WINS")) li.className = "log-victory";
+    list.appendChild(li);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tooltip + damage preview                                            */
+/* ------------------------------------------------------------------ */
+
+function showTooltip(html, ev) {
+  const tt = $("#tooltip");
+  tt.innerHTML = html;
+  tt.classList.remove("hidden");
+  moveTooltip(ev);
+}
+
+function moveTooltip(ev) {
+  const tt = $("#tooltip");
+  if (tt.classList.contains("hidden")) return;
+  const pad = 14;
+  let x = ev.clientX + pad;
+  let y = ev.clientY + pad;
+  const rect = tt.getBoundingClientRect();
+  if (x + rect.width > window.innerWidth - 8) x = ev.clientX - rect.width - pad;
+  if (y + rect.height > window.innerHeight - 8) y = ev.clientY - rect.height - pad;
+  tt.style.left = `${x}px`;
+  tt.style.top = `${y}px`;
+}
+
+function hideTooltip() {
+  $("#tooltip").classList.add("hidden");
+}
+
+function onCellHover(ev, r, c) {
+  const match = state.match;
+  if (!match) return;
+  const terrain = match.terrain[r][c];
+  const label = match.terrain_labels[r][c];
+  const unit = match.units.find((u) => u.hp > 0 && u.r === r && u.c === c);
+
+  let html = `<div class="tt-title">(${r},${c}) ${label}</div>`;
+  if (unit) {
+    const s = state.unitStats[unit.kind] || {};
+    html +=
+      `<div>${UNIT_ICONS[unit.kind]} ${UNIT_LABELS[unit.kind]} ` +
+      `<span class="muted">(${unit.side === "PLAYER" ? "yours" : "enemy"})</span></div>` +
+      `<div>HP ${unit.hp}/${unit.max_hp} · ATK ${s.power ?? "?"} · ` +
+      `ARM ${s.armor ?? "?"} · RNG ${s.min_range ?? "?"}–${s.max_range ?? "?"}</div>`;
+
+    // Damage preview when hovering a valid attack target.
+    if (
+      state.orders &&
+      state.selectedId &&
+      unit.side === "AI" &&
+      state.match.phase === "PLAYER"
+    ) {
+      const atk = state.orders.attacks.find((a) => a.target_id === unit.id);
+      if (atk) {
+        const after = Math.max(0, unit.hp - atk.damage);
+        html += atk.lethal
+          ? `<div class="tt-lethal">⚔ ${state.selectedId} → ${unit.id}: ` +
+            `${atk.damage} damage — LETHAL!</div>`
+          : `<div class="tt-damage">⚔ ${state.selectedId} → ${unit.id}: ` +
+            `${atk.damage} damage (HP ${unit.hp} → ${after})</div>`;
+      }
+    }
+  }
+  if (terrain === "OBJECTIVE") {
+    html += `<div class="muted">Hold this tile for ${match.hold_turns_to_win} ` +
+      `end-of-turns to win.</div>`;
+  }
+  showTooltip(html, ev);
+}
+
+/* ------------------------------------------------------------------ */
+/* Interaction                                                         */
+/* ------------------------------------------------------------------ */
+
+function clearSelection() {
+  state.selectedId = null;
+  state.orders = null;
+  cancelAttackConfirm();
+}
+
+function cancelAttackConfirm() {
+  state.pendingAttack = null;
+  $("#confirm-bar").classList.add("hidden");
+}
+
+async function onCellClick(r, c) {
+  const match = state.match;
+  if (!match || match.winner || match.phase !== "PLAYER") return;
+  const unit = match.units.find((u) => u.hp > 0 && u.r === r && u.c === c);
+
+  // 1) clicking your own unit selects it
+  if (unit && unit.side === "PLAYER") {
+    cancelAttackConfirm();
+    if (state.selectedId === unit.id) {
+      clearSelection();
+      renderBoard();
+      return;
+    }
+    state.selectedId = unit.id;
+    try {
+      state.orders = await api(
+        `/api/matches/${match.match_id}/orders?unit_id=${encodeURIComponent(unit.id)}`
+      );
+    } catch (err) {
+      state.orders = null;
+      flashError(err.message);
+    }
+    renderBoard();
+    return;
+  }
+
+  // 2) clicking a highlighted enemy target -> confirm attack
+  if (
+    state.orders &&
+    unit &&
+    unit.side === "AI" &&
+    state.orders.attacks.some((a) => a.target_id === unit.id)
+  ) {
+    const atk = state.orders.attacks.find((a) => a.target_id === unit.id);
+    state.pendingAttack = {
+      attackerId: state.selectedId,
+      targetId: unit.id,
+      damage: atk.damage,
+      lethal: atk.lethal,
+    };
+    $("#confirm-text").textContent =
+      `Attack ${unit.id} (${UNIT_LABELS[unit.kind]}) with ${state.selectedId} ` +
+      `for ${atk.damage} damage${atk.lethal ? " — LETHAL" : ""}?`;
+    $("#confirm-bar").classList.remove("hidden");
+    return;
+  }
+
+  // 3) clicking a blue tile -> move
+  if (
+    state.orders &&
+    state.orders.moves.some((m) => m.r === r && m.c === c) &&
+    !unit
+  ) {
+    cancelAttackConfirm();
+    try {
+      const res = await api(`/api/matches/${match.match_id}/actions`, {
+        method: "POST",
+        body: JSON.stringify({
+          action: "move",
+          unit_id: state.selectedId,
+          to: { r, c },
+        }),
+      });
+      state.match = res.match;
+      state.orders = null; // keep selection to allow move-then-attack
+      await refreshOrders();
+      renderBoard();
+    } catch (err) {
+      flashError(err.message);
+    }
+    return;
+  }
+
+  // 4) anything else clears selection
+  clearSelection();
+  renderBoard();
+}
+
+async function refreshOrders() {
+  if (!state.selectedId || !state.match) { state.orders = null; return; }
+  try {
+    state.orders = await api(
+      `/api/matches/${state.match.match_id}/orders?unit_id=${encodeURIComponent(state.selectedId)}`
+    );
+  } catch {
+    state.orders = null;
+  }
+}
+
+function flashError(msg) {
+  const el = $("#confirm-text");
+  el.textContent = `⚠ ${msg}`;
+  $("#confirm-bar").classList.remove("hidden");
+  setTimeout(() => {
+    if (!state.pendingAttack) $("#confirm-bar").classList.add("hidden");
+  }, 2600);
+}
+
+async function doAttackConfirmed() {
+  const p = state.pendingAttack;
+  if (!p || !state.match) return;
+  cancelAttackConfirm();
+  try {
+    const res = await api(`/api/matches/${state.match.match_id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "attack",
+        unit_id: p.attackerId,
+        target_id: p.targetId,
+      }),
+    });
+    state.match = res.match;
+    await refreshOrders();
+    renderBoard();
+  } catch (err) {
+    flashError(err.message);
+  }
+}
+
+async function startMatch() {
+  try {
+    const res = await api("/api/matches", {
+      method: "POST",
+      body: JSON.stringify({
+        map_name: $("#sel-map").value,
+        difficulty: $("#sel-difficulty").value,
+      }),
+    });
+    state.match = res.match;
+    clearSelection();
+    renderBoard();
+  } catch (err) {
+    flashError(err.message);
+  }
+}
+
+async function endTurn() {
+  if (!state.match) return;
+  clearSelection();
+  renderBoard();
+  try {
+    const res = await api(`/api/matches/${state.match.match_id}/end_turn`, {
+      method: "POST",
+    });
+    state.match = res.match;
+    renderBoard();
+  } catch (err) {
+    flashError(err.message);
+  }
+}
+
+async function undoAction() {
+  if (!state.match) return;
+  try {
+    const res = await api(`/api/matches/${state.match.match_id}/undo`, {
+      method: "POST",
+    });
+    state.match = res.match;
+    clearSelection();
+    renderBoard();
+  } catch (err) {
+    flashError(err.message);
+  }
+}
+
+async function waitSelected() {
+  if (!state.match || !state.selectedId) return;
+  try {
+    const res = await api(`/api/matches/${state.match.match_id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ action: "wait", unit_id: state.selectedId }),
+    });
+    state.match = res.match;
+    await refreshOrders();
+    renderBoard();
+  } catch (err) {
+    flashError(err.message);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* History & replay                                                    */
+/* ------------------------------------------------------------------ */
+
+async function loadHistory() {
+  const res = await api("/api/matches");
+  const tbody = $("#history-table tbody");
+  tbody.innerHTML = "";
+  if (res.matches.length === 0) {
+    tbody.innerHTML =
+      '<tr><td colspan="6" class="muted">No matches yet — fight one in the Battle tab!</td></tr>';
+    return;
+  }
+  for (const m of res.matches) {
+    const tr = document.createElement("tr");
+    const statusCls = `status-${m.status}`;
+    const winnerNote =
+      m.status === "FINISHED"
+        ? m.winner === "PLAYER" ? "Player won" : "AI won"
+        : "In progress";
+    tr.innerHTML =
+      `<td>${m.map_name}</td><td>${m.difficulty}</td><td>${m.turn}</td>` +
+      `<td class="${statusCls}">${winnerNote}</td><td>${m.updated_at}</td>` +
+      `<td><button data-id="${m.id}" class="rp-open">Replay ▸</button></td>`;
+    tbody.appendChild(tr);
+  }
+  tbody.querySelectorAll(".rp-open").forEach((btn) => {
+    btn.addEventListener("click", () => openReplay(btn.dataset.id));
+  });
+}
+
+async function openReplay(matchId) {
+  state.replay.matchId = matchId;
+  state.replay.step = 0;
+  $("#replay-pane").classList.remove("hidden");
+  $("#replay-title").textContent = `— match ${matchId.slice(0, 8)}…`;
+  await renderReplayStep();
+}
+
+function closeReplay() {
+  stopAuto();
+  state.replay.matchId = null;
+  $("#replay-pane").classList.add("hidden");
+}
+
+async function renderReplayStep() {
+  const { matchId, step } = state.replay;
+  if (!matchId) return;
+  const res = await api(`/api/matches/${matchId}/replay?step=${step}`);
+  state.replay.step = res.step;
+  state.replay.total = res.total_steps;
+  state.replay.snapshot = res.snapshot;
+  $("#rp-step").textContent = `${res.step} / ${res.total_steps}`;
+  $("#replay-event").textContent = res.event_text;
+  renderReplayBoard();
+}
+
+function renderReplayBoard() {
+  const snap = state.replay.snapshot;
+  const board = $("#replay-board");
+  board.innerHTML = "";
+  if (!snap) return;
+  board.style.gridTemplateColumns = `repeat(${snap.width}, auto)`;
+  for (let r = 0; r < snap.height; r++) {
+    for (let c = 0; c < snap.width; c++) {
+      const terrain = snap.terrain[r][c];
+      const cell = document.createElement("div");
+      cell.className = `cell terrain-${terrain}`;
+      const decor = TERRAIN_DECOR[terrain];
+      if (decor) {
+        const d = document.createElement("span");
+        d.className = "deco";
+        d.textContent = decor;
+        cell.appendChild(d);
+      }
+      const unit = snap.units.find(
+        (u) => !u.dead && u.hp > 0 && u.r === r && u.c === c
+      );
+      if (unit) {
+        const el = document.createElement("div");
+        el.className = `unit side-${unit.side}`;
+        el.textContent = UNIT_ICONS[unit.kind] || "?";
+        const frac = unit.hp / unit.max_hp;
+        const bar = document.createElement("div");
+        bar.className = "hpbar";
+        const fill = document.createElement("div");
+        fill.className = hpClass(frac);
+        fill.style.width = `${Math.max(0, frac) * 100}%`;
+        bar.appendChild(fill);
+        el.appendChild(bar);
+        cell.appendChild(el);
+      }
+      board.appendChild(cell);
+    }
+  }
+}
+
+function stopAuto() {
+  if (state.replay.auto) {
+    clearInterval(state.replay.auto);
+    state.replay.auto = null;
+    $("#rp-auto").textContent = "Auto-play";
+  }
+}
+
+async function toggleAuto() {
+  if (state.replay.auto) { stopAuto(); return; }
+  $("#rp-auto").textContent = "Stop";
+  state.replay.auto = setInterval(async () => {
+    if (state.replay.step >= state.replay.total) { stopAuto(); return; }
+    state.replay.step += 1;
+    await renderReplayStep();
+  }, 800);
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabs & wiring                                                       */
+/* ------------------------------------------------------------------ */
+
+function showTab(name) {
+  $("#tab-battle").classList.toggle("active", name === "battle");
+  $("#tab-history").classList.toggle("active", name === "history");
+  $("#view-battle").classList.toggle("hidden", name !== "battle");
+  $("#view-history").classList.toggle("hidden", name !== "history");
+  if (name === "history") loadHistory();
+  else stopAuto();
+}
+
+async function init() {
+  state.config = await api("/api/config");
+  state.unitStats = state.config.unit_stats;
+
+  const mapSel = $("#sel-map");
+  for (const m of state.config.maps) {
+    const opt = document.createElement("option");
+    opt.value = m.name;
+    opt.textContent = m.label;
+    mapSel.appendChild(opt);
+  }
+
+  $("#btn-new").addEventListener("click", startMatch);
+  $("#btn-endturn").addEventListener("click", endTurn);
+  $("#btn-undo").addEventListener("click", undoAction);
+  $("#btn-wait").addEventListener("click", waitSelected);
+  $("#btn-confirm-attack").addEventListener("click", doAttackConfirmed);
+  $("#btn-cancel-attack").addEventListener("click", () => {
+    cancelAttackConfirm();
+    renderBoard();
+  });
+
+  $("#tab-battle").addEventListener("click", () => showTab("battle"));
+  $("#tab-history").addEventListener("click", () => showTab("history"));
+
+  $("#rp-first").addEventListener("click", async () => {
+    state.replay.step = 0; await renderReplayStep();
+  });
+  $("#rp-back").addEventListener("click", async () => {
+    state.replay.step = Math.max(0, state.replay.step - 1); await renderReplayStep();
+  });
+  $("#rp-fwd").addEventListener("click", async () => {
+    state.replay.step = Math.min(state.replay.total, state.replay.step + 1);
+    await renderReplayStep();
+  });
+  $("#rp-last").addEventListener("click", async () => {
+    state.replay.step = state.replay.total; await renderReplayStep();
+  });
+  $("#rp-auto").addEventListener("click", toggleAuto);
+  $("#rp-exit").addEventListener("click", closeReplay);
+
+  renderHud();
+}
+
+init().catch((err) => {
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<p style="color:#ff5d5d;padding:16px">Failed to load game config: ${err.message}</p>`
+  );
+});

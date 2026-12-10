@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gridlock — Tactical Grid Strategy</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header id="topbar">
+    <h1>GRIDLOCK</h1>
+    <nav>
+      <button id="tab-battle" class="tab active">Battle</button>
+      <button id="tab-history" class="tab">History &amp; Replay</button>
+    </nav>
+    <div id="status-strip">
+      <span id="status-turn">—</span>
+      <span id="status-phase"></span>
+      <span id="status-holds"></span>
+    </div>
+  </header>
+
+  <!-- ======================= BATTLE TAB ======================= -->
+  <main id="view-battle">
+    <section id="board-wrap">
+      <div id="board" aria-label="tactical board"></div>
+      <div id="tooltip" class="hidden"></div>
+    </section>
+
+    <aside id="hud">
+      <div class="hud-block" id="hud-game">
+        <h2>New Game</h2>
+        <label>Map
+          <select id="sel-map"></select>
+        </label>
+        <label>AI Difficulty
+          <select id="sel-difficulty">
+            <option value="easy">Easy</option>
+            <option value="normal" selected>Normal</option>
+            <option value="hard">Hard</option>
+          </select>
+        </label>
+        <button id="btn-new" class="primary">Start Match</button>
+        <div id="match-info" class="muted"></div>
+      </div>
+
+      <div class="hud-block" id="hud-unit">
+        <h2>Unit</h2>
+        <div id="unit-card" class="muted">Select one of your units (blue).</div>
+      </div>
+
+      <div class="hud-block" id="hud-actions">
+        <button id="btn-wait" disabled>Wait (hold)</button>
+        <button id="btn-undo" disabled>Undo</button>
+        <button id="btn-endturn" class="primary" disabled>End Turn ▸</button>
+      </div>
+
+      <div class="hud-block" id="hud-log">
+        <h2>Combat Log</h2>
+        <ol id="log-list"></ol>
+      </div>
+    </aside>
+
+    <div id="confirm-bar" class="hidden">
+      <span id="confirm-text"></span>
+      <button id="btn-confirm-attack" class="danger">Attack</button>
+      <button id="btn-cancel-attack">Cancel</button>
+    </div>
+  </main>
+
+  <!-- ======================= HISTORY / REPLAY TAB ======================= -->
+  <main id="view-history" class="hidden">
+    <section id="history-pane">
+      <h2>Match History</h2>
+      <table id="history-table">
+        <thead>
+          <tr><th>Map</th><th>Difficulty</th><th>Turn</th><th>Status</th><th>Updated</th><th></th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section id="replay-pane" class="hidden">
+      <div class="hud-block">
+        <h2>Replay Viewer <span id="replay-title" class="muted"></span></h2>
+        <div id="replay-board-wrap">
+          <div id="replay-board"></div>
+        </div>
+        <div id="replay-controls">
+          <button id="rp-first" title="Jump to start">⏮</button>
+          <button id="rp-back" title="Step back">◀</button>
+          <span id="rp-step">0 / 0</span>
+          <button id="rp-fwd" title="Step forward">▶</button>
+          <button id="rp-last" title="Jump to end">⏭</button>
+          <button id="rp-auto">Auto-play</button>
+          <button id="rp-exit">Close</button>
+        </div>
+        <div id="replay-event" class="muted">Initial board state</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
