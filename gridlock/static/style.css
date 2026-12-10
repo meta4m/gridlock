@@ -278,6 +278,36 @@ button.danger { background: #6d2424; border-color: var(--danger); }
   z-index: 50;
 }
 
+/* error banner + toast */
+#error-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  background: #6d2424;
+  color: #fff;
+  padding: 10px 18px;
+  font-size: 0.9rem;
+  border-bottom: 2px solid var(--danger);
+  box-shadow: 0 4px 18px #000b;
+}
+
+#toast {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1d4f7c;
+  border: 1px solid var(--accent);
+  color: var(--text);
+  padding: 10px 18px;
+  border-radius: 8px;
+  z-index: 150;
+  box-shadow: 0 6px 24px #000a;
+  font-size: 0.95rem;
+}
+
 /* tooltip */
 #tooltip {
   position: fixed;

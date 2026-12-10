@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -24,6 +24,10 @@ from gridlock.engine.rules import IllegalActionError
 from gridlock.storage.db import MatchStore, open_store
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+#: Bumped on every deploy; shown in the UI so a stale browser session is
+#: instantly identifiable.
+BUILD_TAG = "2026-12-10.2"
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +65,17 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
 
     for state in match_store.load_all_in_progress():
         registry[state.match_id] = state
+
+    # Never let browsers cache the shell/assets: a stale app.js is the
+    # classic cause of "button does nothing" after a deploy.
+    @app.middleware("http")
+    async def no_cache(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/" or path.startswith("/static") or path.startswith("/api"):
+            response.headers["Cache-Control"] = "no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
     # ------------------------------------------------------------------
     # Helpers
@@ -111,9 +126,14 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
     def health() -> dict[str, Any]:
         return {"status": "ok", "matches_loaded": len(registry)}
 
+    @app.get("/health", include_in_schema=False)
+    def health_alias() -> dict[str, Any]:
+        return {"status": "ok", "matches_loaded": len(registry)}
+
     @app.get("/api/config")
     def config() -> dict[str, Any]:
         return {
+            "version": BUILD_TAG,
             "maps": list_presets(),
             "difficulties": list(VALID_DIFFICULTIES),
             "unit_stats": {

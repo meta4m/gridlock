@@ -20,6 +20,38 @@ const TERRAIN_DECOR = {
 const UNIT_ICONS = { VANGUARD: "🪖", SNIPER: "🎯", TANK: "🛡️" };
 const UNIT_LABELS = { VANGUARD: "Vanguard", SNIPER: "Sniper", TANK: "Heavy Tank" };
 
+/* ------------------------------------------------------------------ */
+/* Visible error reporting: nothing may fail silently ever again.      */
+/* ------------------------------------------------------------------ */
+
+function showError(msg) {
+  const el = $("#error-banner");
+  el.textContent = `⚠ ${msg}`;
+  el.classList.remove("hidden");
+}
+
+function hideError() {
+  $("#error-banner").classList.add("hidden");
+}
+
+let toastTimer = null;
+function showToast(msg, ms = 2600) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), ms);
+}
+
+// Catch anything that slips through a try/catch so the user always sees it.
+window.addEventListener("error", (ev) =>
+  showError(`Script error: ${ev.message} (${ev.filename || "?"}:${ev.lineno || "?"})`)
+);
+window.addEventListener("unhandledrejection", (ev) => {
+  const r = ev.reason;
+  showError(`Unhandled error: ${(r && (r.stack || r.message)) || String(r)}`);
+});
+
 const state = {
   config: null,
   match: null,          // current battle match payload
@@ -378,6 +410,7 @@ async function onCellClick(r, c) {
         }),
       });
       state.match = res.match;
+      hideError();
       state.orders = null; // keep selection to allow move-then-attack
       await refreshOrders();
       renderBoard();
@@ -404,12 +437,13 @@ async function refreshOrders() {
 }
 
 function flashError(msg) {
+  showError(msg);
   const el = $("#confirm-text");
   el.textContent = `⚠ ${msg}`;
   $("#confirm-bar").classList.remove("hidden");
   setTimeout(() => {
     if (!state.pendingAttack) $("#confirm-bar").classList.add("hidden");
-  }, 2600);
+  }, 4000);
 }
 
 async function doAttackConfirmed() {
@@ -426,6 +460,7 @@ async function doAttackConfirmed() {
       }),
     });
     state.match = res.match;
+    hideError();
     await refreshOrders();
     renderBoard();
   } catch (err) {
@@ -443,8 +478,13 @@ async function startMatch() {
       }),
     });
     state.match = res.match;
+    hideError();
     clearSelection();
     renderBoard();
+    showToast(
+      `⚔ Match started — Turn 1 vs ${res.match.difficulty} AI on ` +
+        `${res.match.map_name}. Your move, commander.`
+    );
   } catch (err) {
     flashError(err.message);
   }
@@ -459,6 +499,7 @@ async function endTurn() {
       method: "POST",
     });
     state.match = res.match;
+    hideError();
     renderBoard();
   } catch (err) {
     flashError(err.message);
@@ -472,6 +513,7 @@ async function undoAction() {
       method: "POST",
     });
     state.match = res.match;
+    hideError();
     clearSelection();
     renderBoard();
   } catch (err) {
@@ -487,6 +529,7 @@ async function waitSelected() {
       body: JSON.stringify({ action: "wait", unit_id: state.selectedId }),
     });
     state.match = res.match;
+    hideError();
     await refreshOrders();
     renderBoard();
   } catch (err) {
@@ -625,6 +668,8 @@ function showTab(name) {
 async function init() {
   state.config = await api("/api/config");
   state.unitStats = state.config.unit_stats;
+  const buildEl = $("#status-build");
+  if (buildEl && state.config.version) buildEl.textContent = `build ${state.config.version}`;
 
   const mapSel = $("#sel-map");
   for (const m of state.config.maps) {
@@ -667,6 +712,11 @@ async function init() {
 }
 
 init().catch((err) => {
+  showError(
+    `Failed to initialize: ${err.message}. ` +
+      `Is the server running at ${window.location.origin}? ` +
+      `Try a hard refresh (Ctrl+Shift+R).`
+  );
   document.body.insertAdjacentHTML(
     "beforeend",
     `<p style="color:#ff5d5d;padding:16px">Failed to load game config: ${err.message}</p>`
