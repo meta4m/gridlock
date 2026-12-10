@@ -288,7 +288,6 @@ def take_ai_turn(state: MatchState) -> None:
 
 def evaluate_board(state: MatchState, side: Side) -> float:
     """Simple deterministic board evaluation (used by tests / debugging)."""
-    weights = DIFFICULTY_WEIGHTS.get(state.difficulty, DIFFICULTY_WEIGHTS["normal"])
     mine = 0.0
     for unit in living_units(state.units, side):
         value = unit.hp + unit.stats.power + unit.stats.armor
@@ -299,5 +298,4 @@ def evaluate_board(state: MatchState, side: Side) -> float:
     theirs = 0.0
     for unit in living_units(state.units, opponent):
         theirs += unit.hp + unit.stats.power + unit.stats.armor
-    _ = weights
     return mine - theirs

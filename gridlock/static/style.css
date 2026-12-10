@@ -86,6 +86,61 @@ body {
 
 #board-wrap { position: relative; }
 
+/* prominent, always-visible match status above the board */
+.phase-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  min-width: min(320px, 100%);
+}
+.phase-banner.idle { border-style: dashed; }
+.phase-banner.your-turn {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #14283d;
+}
+.phase-banner.ai-turn,
+.phase-banner.busy {
+  color: var(--gold);
+  border-color: var(--gold);
+  background: #2c2410;
+}
+.phase-banner.busy::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: pulse 1s ease-in-out infinite;
+}
+.phase-banner.win {
+  color: var(--gold);
+  border-color: var(--gold);
+  background: #332a0d;
+}
+.phase-banner.lose {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: #331414;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
+#board-stage { position: relative; width: fit-content; }
+
 #board {
   display: grid;
   gap: 3px;
@@ -94,6 +149,58 @@ body {
   border-radius: 10px;
   border: 1px solid var(--border);
   width: fit-content;
+}
+
+/* empty state: the board is unmistakably not a started match */
+#board.board-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: clamp(280px, 56vmin, 520px);
+  min-height: clamp(280px, 56vmin, 520px);
+  border-style: dashed;
+}
+.empty-state { text-align: center; padding: 24px; max-width: 320px; }
+.empty-icon { font-size: 2.6rem; margin-bottom: 8px; opacity: 0.9; }
+.empty-title { font-weight: 700; font-size: 1.1rem; margin-bottom: 6px; }
+
+/* victory / defeat overlay sits on top of the board only */
+.board-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #0b0f14cc;
+  backdrop-filter: blur(2px);
+  z-index: 20;
+}
+.board-overlay.hidden { display: none; }
+.overlay-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 24px;
+  text-align: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 10px 40px #000a;
+}
+.board-overlay.win .overlay-card { border-color: var(--gold); }
+.board-overlay.lose .overlay-card { border-color: var(--danger); }
+.overlay-title { font-size: 1.4rem; font-weight: 800; }
+
+/* actions in flight: board is visibly locked */
+body.is-busy #board { opacity: 0.8; pointer-events: none; }
+body.is-busy .cell { cursor: progress; }
+
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .cell {
@@ -109,6 +216,20 @@ body {
   transition: filter 0.08s;
 }
 .cell:hover { filter: brightness(1.18); }
+.cell:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 3px rgba(77, 163, 255, 0.55);
+  z-index: 2;
+}
+
+.board-hint {
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+  max-width: 420px;
+}
 
 .terrain-PLAIN     { background: var(--t-plain); }
 .terrain-FOREST    { background: var(--t-forest); }
@@ -346,6 +467,7 @@ button.danger { background: #6d2424; border-color: var(--danger); }
 }
 #history-pane th { color: var(--muted); text-transform: uppercase; font-size: 0.72rem; letter-spacing: 1px; }
 #history-pane tr:last-child td { border-bottom: none; }
+#history-pane td button { padding: 4px 10px; font-size: 0.8rem; }
 .status-FINISHED { color: var(--gold); }
 .status-IN_PROGRESS { color: var(--good); }
 

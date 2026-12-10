@@ -79,7 +79,10 @@ def describe_event(event: Event) -> str:
     if etype == "turn_start":
         return f"— Turn {event.get('turn')} —"
     if etype == "hold":
-        return f"{side} holds an objective ({event.get('hold')}/2)"
+        hold = event.get("hold", 0)
+        if not hold:
+            return f"{side} lost the objective hold"
+        return f"{side} holds an objective ({hold}/{event.get('hold_turns_to_win', 2)})"
     if etype == "victory":
         winner = "Player" if event.get("winner") == "PLAYER" else "AI"
         return f"*** {winner} WINS ***"

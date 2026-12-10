@@ -118,13 +118,7 @@ def compute_damage(
     return max(1, raw)
 
 
-def can_attack_from(
-    terrain: Grid,
-    units: Sequence[Unit],
-    unit: Unit,
-    from_pos: Pos,
-    target: Unit,
-) -> bool:
+def can_attack_from(unit: Unit, from_pos: Pos, target: Unit) -> bool:
     distance = from_pos.manhattan(target.pos)
     return unit.stats.min_range <= distance <= unit.stats.max_range
 
@@ -153,6 +147,8 @@ def validate_move(
         raise IllegalActionError(f"Unit {unit.id} has already moved (or spent its action points).")
     if not in_bounds(terrain, destination):
         raise IllegalActionError(f"Destination {destination.as_tuple()} is off the board.")
+    if destination == unit.pos:
+        raise IllegalActionError(f"Unit {unit.id} is already at {destination.as_tuple()}.")
     reachable = reachable_tiles(terrain, units, unit)
     if destination not in reachable:
         raise IllegalActionError(
@@ -180,7 +176,7 @@ def validate_attack(
         raise IllegalActionError(f"Target {target.id} is already destroyed.")
     if target.side is unit.side:
         raise IllegalActionError(f"Unit {unit.id} cannot attack friendly unit {target.id}.")
-    if not can_attack_from(terrain, units, unit, unit.pos, target):
+    if not can_attack_from(unit, unit.pos, target):
         raise IllegalActionError(
             f"Target {target.id} is out of range for {unit.id} "
             f"(range {unit.stats.min_range}-{unit.stats.max_range})."

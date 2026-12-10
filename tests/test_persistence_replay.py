@@ -189,3 +189,29 @@ class TestReplay:
         assert "P0" in text and "(2,2)" in text
         victory = {"side": "AI", "type": "victory", "winner": "AI"}
         assert "AI WINS" in describe_event(victory)
+
+    def test_replay_tracks_hold_reset(self):
+        """A lost objective hold must be visible to replay, not just live state."""
+        rows = flat(7, 7)
+        rows[3] = rows[3][:3] + "o" + rows[3][4:]
+        state = make_state(
+            rows,
+            [
+                {"id": "P0", "side": "P", "kind": "VANGUARD", "r": 3, "c": 2},
+                {"id": "A0", "side": "A", "kind": "TANK", "r": 0, "c": 6},
+            ],
+        )
+        initial = state.replay_snapshot()
+
+        state.do_move("P0", 3, 3)
+        state.end_turn()
+        assert state.player_hold == 1
+
+        state.do_move("P0", 2, 3)  # step off the objective
+        state.end_turn()
+        assert state.player_hold == 0
+
+        snapshot = replay_to(state.events, len(state.events), initial)
+        assert snapshot.get("player_hold", 0) == 0
+        hold_texts = [describe_event(e) for e in state.events if e["type"] == "hold"]
+        assert any("lost the objective hold" in text for text in hold_texts)

@@ -27,7 +27,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 #: Bumped on every deploy; shown in the UI so a stale browser session is
 #: instantly identifiable.
-BUILD_TAG = "2026-12-10.2"
+BUILD_TAG = "2026-12-10.3"
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
     app = FastAPI(title="Gridlock", version="1.0.0")
     match_store = store if store is not None else open_store()
     registry: dict[str, MatchState] = {}
-    lock = threading.Lock()
+    lock = threading.RLock()
 
     for state in match_store.load_all_in_progress():
         registry[state.match_id] = state
@@ -82,14 +82,17 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
     # ------------------------------------------------------------------
 
     def _get_state(match_id: str) -> MatchState:
-        state = registry.get(match_id)
-        if state is not None:
-            return state
-        loaded = match_store.get_match(match_id)
-        if loaded is None:
-            raise HTTPException(status_code=404, detail=f"Match '{match_id}' not found.")
-        registry[match_id] = loaded
-        return loaded
+        # Atomic lookup/load: concurrent requests must never build two
+        # MatchState instances for the same match (lost-update hazard).
+        with lock:
+            state = registry.get(match_id)
+            if state is not None:
+                return state
+            loaded = match_store.get_match(match_id)
+            if loaded is None:
+                raise HTTPException(status_code=404, detail=f"Match '{match_id}' not found.")
+            registry[match_id] = loaded
+            return loaded
 
     def _persist(state: MatchState) -> None:
         match_store.save_match(state)
@@ -172,15 +175,17 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
 
     @app.get("/api/matches/{match_id}")
     def get_match(match_id: str) -> dict[str, Any]:
-        return {"match": _payload(_get_state(match_id))}
+        with lock:
+            return {"match": _payload(_get_state(match_id))}
 
     @app.get("/api/matches/{match_id}/orders")
     def get_orders(match_id: str, unit_id: str) -> dict[str, Any]:
-        state = _get_state(match_id)
-        try:
-            return state.orders_for(unit_id)
-        except IllegalActionError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        with lock:
+            state = _get_state(match_id)
+            try:
+                return state.orders_for(unit_id)
+            except IllegalActionError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/matches/{match_id}/actions")
     def act(match_id: str, request: ActionRequest) -> dict[str, Any]:
@@ -237,21 +242,22 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
 
     @app.get("/api/matches/{match_id}/replay")
     def replay(match_id: str, step: int = 0) -> dict[str, Any]:
-        state = _get_state(match_id)
-        events: list[dict[str, Any]] = state.events
-        initial = match_store.get_initial_state(match_id)
-        if initial is None:
-            initial = state.replay_snapshot()
-        step = max(0, min(step, len(events)))
-        snapshot = replay_to(events, step, initial)
-        event = events[step - 1] if step > 0 else None
-        return {
-            "step": step,
-            "total_steps": len(events),
-            "snapshot": snapshot,
-            "event": event,
-            "event_text": describe_event(event) if event else "Initial board state",
-        }
+        with lock:
+            state = _get_state(match_id)
+            events: list[dict[str, Any]] = list(state.events)
+            initial = match_store.get_initial_state(match_id)
+            if initial is None:
+                initial = state.replay_snapshot()
+            step = max(0, min(step, len(events)))
+            snapshot = replay_to(events, step, initial)
+            event = events[step - 1] if step > 0 else None
+            return {
+                "step": step,
+                "total_steps": len(events),
+                "snapshot": snapshot,
+                "event": event,
+                "event_text": describe_event(event) if event else "Initial board state",
+            }
 
     # ------------------------------------------------------------------
     # Static frontend

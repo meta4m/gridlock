@@ -34,6 +34,12 @@ class TestIllegalMoves:
         with pytest.raises(IllegalActionError):
             state.do_move("P0", 3, 4)
 
+    def test_move_to_own_tile_rejected(self):
+        state = _scenario()
+        unit = state.unit_by_id("P0")
+        with pytest.raises(IllegalActionError, match="already at"):
+            state.do_move("P0", unit.pos.r, unit.pos.c)
+
     def test_moving_ai_unit_rejected(self):
         state = _scenario()
         with pytest.raises(IllegalActionError, match="belongs to"):

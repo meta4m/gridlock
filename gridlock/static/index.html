@@ -15,7 +15,7 @@
       <button id="tab-battle" class="tab active">Battle</button>
       <button id="tab-history" class="tab">History &amp; Replay</button>
     </nav>
-    <div id="status-strip">
+    <div id="status-strip" aria-live="polite">
       <span id="status-turn">—</span>
       <span id="status-phase"></span>
       <span id="status-holds"></span>
@@ -26,7 +26,16 @@
   <!-- ======================= BATTLE TAB ======================= -->
   <main id="view-battle">
     <section id="board-wrap">
-      <div id="board" aria-label="tactical board"></div>
+      <div id="phase-banner" class="phase-banner idle" role="status" aria-live="polite">
+        No match in progress
+      </div>
+      <div id="board-stage">
+        <div id="board" aria-label="tactical board" role="grid"></div>
+        <div id="board-overlay" class="board-overlay hidden"></div>
+      </div>
+      <div id="board-hint" class="board-hint">
+        Click a unit, then a highlighted tile · Arrow keys + Enter also work
+      </div>
       <div id="tooltip" class="hidden"></div>
     </section>
 

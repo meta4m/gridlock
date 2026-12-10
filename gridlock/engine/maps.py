@@ -77,6 +77,9 @@ def _preset(name: str, label: str, rows: list[str], spawns: list[UnitSpawn]) -> 
     for row in rows:
         if len(row) != width:
             raise ValueError(f"Preset '{name}' has ragged rows.")
+        for ch in row:
+            if ch not in _TERRAIN_CHARS:
+                raise ValueError(f"Preset '{name}' has unknown terrain char '{ch}'.")
     return MapPreset(name=name, label=label, rows=rows, player_spawns=spawns)
 
 

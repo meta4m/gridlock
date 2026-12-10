@@ -381,25 +381,29 @@ class MatchState:
         """End-of-phase objective hold check: standing on an objective at the
         end of your phase scores hold progress; HOLD_TURNS_TO_WIN wins."""
         holding = self._units_on_objectives(side) > 0
-        if side is Side.PLAYER:
-            if holding:
+        previous = self.player_hold if side is Side.PLAYER else self.ai_hold
+        if holding:
+            if side is Side.PLAYER:
                 self.player_hold += 1
             else:
-                self.player_hold = 0
-        else:
-            if holding:
                 self.ai_hold += 1
+        else:
+            if side is Side.PLAYER:
+                self.player_hold = 0
             else:
                 self.ai_hold = 0
-        if holding:
+        holds = self.player_hold if side is Side.PLAYER else self.ai_hold
+        # Record every *change*, including a reset to 0, so replay stays in
+        # sync with the live hold counters.
+        if holds != previous:
             self._record(
                 {
                     "side": side.value,
                     "type": "hold",
-                    "hold": self.player_hold if side is Side.PLAYER else self.ai_hold,
+                    "hold": holds,
+                    "hold_turns_to_win": HOLD_TURNS_TO_WIN,
                 }
             )
-        holds = self.player_hold if side is Side.PLAYER else self.ai_hold
         if holds >= HOLD_TURNS_TO_WIN:
             self.winner = side
             self.phase = "FINISHED"
