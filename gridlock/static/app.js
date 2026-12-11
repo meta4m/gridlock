@@ -1104,6 +1104,22 @@ async function init() {
   renderBoard();
   await resumeLatestMatch();
   maybeShowHelp();
+  registerServiceWorker();
+}
+
+/** Register the PWA service worker (needs HTTPS or localhost). */
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  const secure =
+    location.protocol === "https:" ||
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1";
+  if (!secure) return;
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      /* offline shell is a bonus, never block the game on it */
+    });
+  });
 }
 
 init().catch((err) => {
