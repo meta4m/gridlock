@@ -253,6 +253,7 @@ select:focus-visible {
 /* highlights */
 .cell.hl-move { border-color: var(--accent); box-shadow: inset 0 0 0 99px rgba(77, 163, 255, 0.22); cursor: pointer; }
 .cell.hl-attack { border-color: var(--danger); box-shadow: inset 0 0 0 99px rgba(255, 93, 93, 0.25); cursor: crosshair; }
+.cell.hl-ability { border-color: #b07cff; box-shadow: inset 0 0 0 99px rgba(176, 124, 255, 0.28); cursor: crosshair; }
 .cell.hl-selected { outline: 2px solid #fff; outline-offset: -2px; }
 .cell.hl-path { border-color: rgba(77, 163, 255, 0.6); }
 
@@ -365,9 +366,16 @@ button.danger { background: #6d2424; border-color: var(--danger); }
 #unit-card { line-height: 1.5; }
 #unit-card .uc-name { font-weight: 700; font-size: 1rem; }
 #unit-card .uc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; margin-top: 6px; font-size: 0.85rem; }
+#unit-card .uc-ability {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
 
-#hud-actions { display: flex; gap: 8px; }
-#hud-actions button { flex: 1; }
+#hud-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#hud-actions button { flex: 1 1 40%; }
 
 #hud-log { max-height: 260px; display: flex; flex-direction: column; }
 #log-list {
@@ -446,6 +454,7 @@ button.danger { background: #6d2424; border-color: var(--danger); }
 #tooltip .tt-title { font-weight: 700; }
 #tooltip .tt-damage { color: var(--danger); font-weight: 700; }
 #tooltip .tt-lethal { color: var(--gold); font-weight: 700; }
+#tooltip .tt-ability { color: #c9a0ff; font-weight: 700; }
 
 /* ---------------- how to play modal ---------------- */
 

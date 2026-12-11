@@ -39,6 +39,8 @@ class TestMeta:
         assert len(cfg["maps"]) >= 1
         assert "VANGUARD" in cfg["unit_stats"]
         assert cfg["hold_turns_to_win"] == 2
+        assert cfg["abilities"]["VANGUARD"]["name"] == "Brace"
+        assert set(cfg["abilities"]) == set(cfg["unit_stats"])
 
     def test_unknown_match_404(self, client: TestClient):
         assert client.get("/api/matches/nope").status_code == 404

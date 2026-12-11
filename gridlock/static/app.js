@@ -63,6 +63,7 @@ const state = {
   busyLabel: "",
   focus: { r: 0, c: 0 }, // keyboard focus cell on the board
   focusActive: false,   // true once the user navigates with the keyboard
+  abilityMode: false,   // waiting for the player to pick an ability target
   // replay
   replay: { matchId: null, step: 0, total: 0, snapshot: null, auto: null },
 };
@@ -123,6 +124,9 @@ function renderPhaseBanner() {
   } else if (m.winner) {
     cls += m.winner === "PLAYER" ? " win" : " lose";
     text = m.winner === "PLAYER" ? "🏆 Victory" : "💀 Defeat";
+  } else if (m.draw) {
+    cls += " idle";
+    text = "🤝 Draw";
   } else if (state.busy) {
     cls += " busy";
     text = state.busyLabel || "Working…";
@@ -141,13 +145,14 @@ function renderBoardOverlay() {
   const el = $("#board-overlay");
   if (!el) return;
   const m = state.match;
-  if (m && m.winner) {
+  if (m && (m.winner || m.draw)) {
     const win = m.winner === "PLAYER";
-    el.className = `board-overlay show ${win ? "win" : "lose"}`;
+    const draw = !!m.draw && !m.winner;
+    el.className = `board-overlay show ${draw ? "draw" : win ? "win" : "lose"}`;
     el.innerHTML =
       `<div class="overlay-card">` +
-      `<div class="overlay-title">${win ? "🏆 Victory" : "💀 Defeat"}</div>` +
-      `<div class="muted">${win ? "The enemy force is beaten." : "Your force was beaten."}</div>` +
+      `<div class="overlay-title">${draw ? "🤝 Draw" : win ? "🏆 Victory" : "💀 Defeat"}</div>` +
+      `<div class="muted">${draw ? "Both forces are spent." : win ? "The enemy force is beaten." : "Your force was beaten."}</div>` +
       `<button id="overlay-new" class="primary">Start a new match</button>` +
       `</div>`;
     const btn = $("#overlay-new");
@@ -182,6 +187,16 @@ function renderHelpContent() {
       );
     })
     .join("");
+  const abilities = $("#help-abilities");
+  if (abilities && state.config.abilities) {
+    abilities.innerHTML = Object.entries(state.config.abilities)
+      .map(([kind, a]) => {
+        const icon = UNIT_ICONS[kind] || "";
+        const label = UNIT_LABELS[kind] || kind;
+        return `<li><b>${icon} ${label}</b> — <b>${a.name}</b>: ${a.description}</li>`;
+      })
+      .join("");
+  }
 }
 
 function openHelp() {
@@ -311,10 +326,16 @@ function renderBoard() {
   board.style.gridTemplateColumns = `repeat(${match.width}, auto)`;
 
   const moveTiles = new Set(
-    (state.orders ? state.orders.moves : []).map((m) => `${m.r},${m.c}`)
+    (state.orders && !state.abilityMode ? state.orders.moves : []).map((m) => `${m.r},${m.c}`)
   );
   const attackTargets = new Set(
-    (state.orders ? state.orders.attacks : []).map((a) => a.target_id)
+    (state.orders && !state.abilityMode ? state.orders.attacks : []).map((a) => a.target_id)
+  );
+  const abilityTargets = new Set(
+    (state.abilityMode && state.orders && state.orders.ability
+      ? state.orders.ability.targets
+      : []
+    ).map((t) => t.target_id)
   );
 
   for (let r = 0; r < match.height; r++) {
@@ -324,6 +345,7 @@ function renderBoard() {
       if (moveTiles.has(key)) cell.classList.add("hl-move");
       const unit = match.units.find((u) => u.hp > 0 && u.r === r && u.c === c);
       if (unit && attackTargets.has(unit.id)) cell.classList.add("hl-attack");
+      if (unit && abilityTargets.has(unit.id)) cell.classList.add("hl-ability");
       if (state.selectedId && unit && unit.id === state.selectedId) {
         cell.classList.add("hl-selected");
       }
@@ -415,6 +437,8 @@ function renderHud() {
   turnEl.textContent = `Turn ${match.turn}`;
   if (match.winner) {
     phaseEl.textContent = match.winner === "PLAYER" ? "🏆 PLAYER WINS" : "💀 AI WINS";
+  } else if (match.draw) {
+    phaseEl.textContent = "🤝 DRAW";
   } else {
     phaseEl.textContent = match.phase === "PLAYER" ? "Your move" : "AI thinking…";
   }
@@ -430,7 +454,7 @@ function renderHud() {
     `Win by eliminating all enemies or holding an objective ` +
     `(${match.hold_turns_to_win} turns).`;
 
-  const playerTurn = match.phase === "PLAYER" && !match.winner && !state.busy;
+  const playerTurn = match.phase === "PLAYER" && !match.winner && !match.draw && !state.busy;
   $("#btn-endturn").disabled = !playerTurn;
   $("#btn-undo").disabled = !playerTurn || !match.can_undo;
 
@@ -441,14 +465,25 @@ function renderHud() {
 function renderUnitCard() {
   const card = $("#unit-card");
   const match = state.match;
-  if (!match) { card.textContent = "Start a match."; return; }
+  const abilityBtn = $("#btn-ability");
+  if (!match) {
+    card.textContent = "Start a match.";
+    if (abilityBtn) abilityBtn.disabled = true;
+    return;
+  }
   const unit = match.units.find((u) => u.id === state.selectedId && u.hp > 0);
   if (!unit) {
     card.innerHTML = '<span class="muted">Select one of your units (blue).</span>';
     $("#btn-wait").disabled = true;
+    if (abilityBtn) {
+      abilityBtn.disabled = true;
+      abilityBtn.textContent = "Ability";
+    }
     return;
   }
   const s = state.unitStats[unit.kind] || {};
+  const ab = state.orders && state.orders.ability;
+  const playerTurn = match.phase === "PLAYER" && !match.winner && !match.draw && !state.busy;
   card.innerHTML =
     `<div class="uc-name">${UNIT_ICONS[unit.kind]} ${UNIT_LABELS[unit.kind]} ` +
     `<span class="muted">(${unit.id})</span></div>` +
@@ -459,10 +494,18 @@ function renderUnitCard() {
     `<span>Range</span><b>${s.min_range ?? "?"}–${s.max_range ?? "?"}</b>` +
     `<span>Power</span><b>${s.power ?? "?"}</b>` +
     `<span>Armor</span><b>${s.armor ?? "?"}</b>` +
-    `</div>`;
-  const playerTurn = match.phase === "PLAYER" && !match.winner && !state.busy;
-  $("#btn-wait").disabled =
-    !playerTurn || unit.side !== "PLAYER" || unit.ap < 1;
+    `</div>` +
+    (ab
+      ? `<div class="uc-ability"><b>${ab.name}</b> ` +
+        `<span class="muted">${ab.description}</span></div>`
+      : "");
+  $("#btn-wait").disabled = !playerTurn || unit.side !== "PLAYER" || unit.ap < 1;
+  if (abilityBtn) {
+    abilityBtn.textContent = state.abilityMode ? "Cancel ✕" : ab ? ab.name : "Ability";
+    abilityBtn.title = ab ? ab.description : "";
+    abilityBtn.disabled =
+      !playerTurn || !ab || !ab.usable || (ab.requires_target && ab.targets.length === 0);
+  }
 }
 
 function renderLog() {
@@ -541,6 +584,20 @@ function onCellHover(ev, r, c) {
             `${atk.damage} damage (HP ${unit.hp} → ${after})</div>`;
       }
     }
+
+    // Ability preview when in ability-targeting mode.
+    if (state.abilityMode && state.orders && unit.side === "AI") {
+      const target = state.orders.ability.targets.find((t) => t.target_id === unit.id);
+      if (target) {
+        const after = Math.max(0, unit.hp - (target.damage || 0));
+        html +=
+          target.damage != null
+            ? `<div class="tt-ability">✦ ${state.orders.ability.name}: ${target.damage} damage` +
+              (target.lethal ? " — LETHAL!" : ` (HP ${unit.hp} → ${after})`) +
+              `</div>`
+            : `<div class="tt-ability">✦ ${state.orders.ability.name} this unit</div>`;
+      }
+    }
   }
   if (terrain === "OBJECTIVE") {
     html += `<div class="muted">Hold this tile for ${match.hold_turns_to_win} ` +
@@ -556,6 +613,7 @@ function onCellHover(ev, r, c) {
 function clearSelection() {
   state.selectedId = null;
   state.orders = null;
+  state.abilityMode = false;
   cancelAttackConfirm();
 }
 
@@ -574,7 +632,7 @@ function cancelAttackConfirm() {
 
 async function onCellClick(r, c) {
   const match = state.match;
-  if (!match || match.winner || match.phase !== "PLAYER" || state.busy) return;
+  if (!match || match.winner || match.draw || match.phase !== "PLAYER" || state.busy) return;
   const unit = match.units.find((u) => u.hp > 0 && u.r === r && u.c === c);
 
   // 1) clicking your own unit selects it
@@ -598,7 +656,20 @@ async function onCellClick(r, c) {
     return;
   }
 
-  // 2) clicking a highlighted enemy target -> confirm attack
+  // 2) ability targeting mode -> clicking a valid target uses the ability
+  if (
+    state.abilityMode &&
+    state.orders &&
+    state.orders.ability &&
+    unit &&
+    unit.side === "AI" &&
+    state.orders.ability.targets.some((t) => t.target_id === unit.id)
+  ) {
+    useAbility(unit.id);
+    return;
+  }
+
+  // 3) clicking a highlighted enemy target -> confirm attack
   if (
     state.orders &&
     unit &&
@@ -619,7 +690,7 @@ async function onCellClick(r, c) {
     return;
   }
 
-  // 3) clicking a blue tile -> move
+  // 4) clicking a blue tile -> move
   if (
     state.orders &&
     state.orders.moves.some((m) => m.r === r && m.c === c) &&
@@ -643,7 +714,7 @@ async function onCellClick(r, c) {
     return;
   }
 
-  // 4) anything else clears selection
+  // 5) anything else clears selection
   clearSelection();
   renderBoard();
 }
@@ -688,6 +759,35 @@ function doAttackConfirmed() {
   });
 }
 
+function onAbilityClick() {
+  const ab = state.orders && state.orders.ability;
+  if (!ab || !ab.usable || state.busy) return;
+  if (!ab.requires_target) {
+    useAbility(null);
+    return;
+  }
+  state.abilityMode = !state.abilityMode;
+  cancelAttackConfirm();
+  renderHud();
+  renderBoard();
+}
+
+function useAbility(targetId) {
+  if (!state.match || !state.selectedId) return;
+  const matchId = state.match.match_id;
+  const unitId = state.selectedId;
+  state.abilityMode = false;
+  withBusy("", async () => {
+    const res = await api(`/api/matches/${matchId}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ action: "ability", unit_id: unitId, target_id: targetId }),
+    });
+    state.match = res.match;
+    hideError();
+    await refreshOrders();
+  });
+}
+
 function startMatch() {
   withBusy("Starting match…", async () => {
     const res = await api("/api/matches", {
@@ -718,6 +818,7 @@ function endTurn() {
     const res = await api(`/api/matches/${matchId}/end_turn`, { method: "POST" });
     state.match = res.match;
     hideError();
+    await playAiTurn(res);
     if (res.match.winner) {
       showToast(res.match.winner === "PLAYER" ? "🏆 You win!" : "💀 The AI wins.", 6000);
     }
@@ -846,8 +947,11 @@ async function renderReplayStep() {
 }
 
 function renderReplayBoard() {
-  const snap = state.replay.snapshot;
-  const board = $("#replay-board");
+  renderSnapshot($("#replay-board"), state.replay.snapshot);
+}
+
+/** Draw a replay/persistence snapshot into any board element. */
+function renderSnapshot(board, snap) {
   board.innerHTML = "";
   if (!snap) return;
   board.style.gridTemplateColumns = `repeat(${snap.width}, auto)`;
@@ -882,6 +986,31 @@ function renderReplayBoard() {
       }
       board.appendChild(cell);
     }
+  }
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Step the battle board through the AI's actions, using replay snapshots. */
+async function playAiTurn(res) {
+  const frames = (res.ai_events || [])
+    .filter((e) => ["move", "attack", "ability"].includes(e.type))
+    .slice(0, 12);
+  if (!frames.length) return;
+  const matchId = res.match.match_id;
+  for (const frame of frames) {
+    let snap;
+    try {
+      snap = await api(`/api/matches/${matchId}/replay?step=${frame.seq + 1}`);
+    } catch {
+      return;
+    }
+    renderSnapshot($("#board"), snap.snapshot);
+    state.busyLabel = snap.event_text;
+    renderPhaseBanner();
+    await delay(550);
   }
 }
 
@@ -935,6 +1064,7 @@ async function init() {
   $("#btn-endturn").addEventListener("click", endTurn);
   $("#btn-undo").addEventListener("click", undoAction);
   $("#btn-wait").addEventListener("click", waitSelected);
+  $("#btn-ability").addEventListener("click", onAbilityClick);
   $("#btn-confirm-attack").addEventListener("click", doAttackConfirmed);
   $("#btn-cancel-attack").addEventListener("click", () => {
     cancelAttackConfirm();

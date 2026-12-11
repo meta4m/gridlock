@@ -23,7 +23,7 @@ class TestAiTurnExecution:
         ai_events = [e for e in state.events[before:] if e["side"] == "AI"]
         assert ai_events, "AI must act on its turn"
         for event in ai_events:
-            assert event["type"] in {"move", "attack", "wait"}
+            assert event["type"] in {"move", "attack", "wait", "ability"}
             assert event["turn"] == 1
 
     def test_all_ai_units_act_or_wait(self):

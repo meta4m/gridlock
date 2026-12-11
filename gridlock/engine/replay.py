@@ -34,6 +34,18 @@ def apply_event(snapshot: Snapshot, event: Event) -> Snapshot:
                     unit["dead"] = True
                 break
 
+    elif etype == "ability" and event.get("ability") == "PUSH":
+        for unit in state["units"]:
+            if unit["id"] == event.get("target_id"):
+                unit["hp"] = event.get("target_hp", unit["hp"])
+                if unit["hp"] <= 0:
+                    unit["dead"] = True
+                pushed = event.get("pushed_to")
+                if pushed:
+                    unit["r"] = pushed["r"]
+                    unit["c"] = pushed["c"]
+                break
+
     elif etype == "turn_start":
         state["turn"] = event.get("turn", state["turn"])
 
@@ -45,6 +57,10 @@ def apply_event(snapshot: Snapshot, event: Event) -> Snapshot:
 
     elif etype == "victory":
         state["winner"] = event["winner"]
+
+    elif etype == "draw":
+        state["draw"] = True
+        state["winner"] = None
 
     return state
 
@@ -72,6 +88,19 @@ def describe_event(event: Event) -> str:
         return (
             f"{side} {unit} attacks {event['target_id']} for {event['damage']} damage — {outcome}"
         )
+    if etype == "ability":
+        ability = event.get("ability")
+        if ability == "BRACE":
+            return f"{side} {unit} braces (+{event.get('brace', 3)} defense)"
+        if ability == "MARK":
+            return f"{side} {unit} marks {event.get('target_id')} (+2 next hit)"
+        if ability == "PUSH":
+            knock = " and knocks it back" if event.get("pushed_to") else ""
+            return (
+                f"{side} {unit} pushes {event.get('target_id')} "
+                f"for {event.get('damage')} damage{knock}"
+            )
+        return f"{side} {unit} uses {ability}"
     if etype == "wait":
         return f"{side} {unit} holds position"
     if etype == "end_turn":
@@ -86,4 +115,6 @@ def describe_event(event: Event) -> str:
     if etype == "victory":
         winner = "Player" if event.get("winner") == "PLAYER" else "AI"
         return f"*** {winner} WINS ***"
+    if etype == "draw":
+        return "*** DRAW ***"
     return f"{side} {etype}"

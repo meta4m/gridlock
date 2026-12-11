@@ -9,14 +9,21 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Sequence
+from typing import Any
 
 from gridlock.engine.models import (
+    BRACE_REDUCTION,
     HIGHLAND_ATTACK_BONUS,
+    MARK_BONUS,
+    PUSH_DAMAGE,
+    UNIT_ABILITY,
+    Ability,
     Pos,
     Side,
     Terrain,
     Unit,
     is_passable,
+    pos_to_dict,
     terrain_defense,
 )
 
@@ -101,6 +108,20 @@ def attackable_targets(
     return targets
 
 
+def ability_targets(units: Sequence[Unit], unit: Unit) -> list[Unit]:
+    """Enemy units a unit's active ability could target right now."""
+    ability = UNIT_ABILITY[unit.kind]
+    if ability is Ability.MARK:
+        return attackable_targets(units, unit)
+    if ability is Ability.PUSH:
+        return [
+            other
+            for other in units
+            if other.hp > 0 and other.side is not unit.side and unit.pos.manhattan(other.pos) == 1
+        ]
+    return []
+
+
 def compute_damage(
     terrain: Grid, attacker: Unit, defender: Unit, from_pos: Pos | None = None
 ) -> int:
@@ -114,7 +135,9 @@ def compute_damage(
     origin = from_pos if from_pos is not None else attacker.pos
     attack_bonus = HIGHLAND_ATTACK_BONUS if terrain_at(terrain, origin) is Terrain.HIGHLAND else 0
     defense = terrain_defense(terrain_at(terrain, defender.pos))
-    raw = attacker.stats.power + attack_bonus - defender.stats.armor - defense
+    raw = attacker.stats.power + attack_bonus - defender.stats.armor - defense - defender.brace
+    if defender.marked:
+        raw += MARK_BONUS
     return max(1, raw)
 
 
@@ -193,6 +216,36 @@ def validate_wait(unit: Unit, active_side: Side) -> None:
         raise IllegalActionError(f"Unit {unit.id} has already finished its turn.")
 
 
+def validate_ability(unit: Unit, active_side: Side, target: Unit | None = None) -> None:
+    """Validate the unit's active ability (1 AP, once per turn)."""
+    if unit.side is not active_side:
+        raise IllegalActionError(
+            f"Cannot use an ability with {unit.id}: it belongs to {unit.side.value}."
+        )
+    if unit.hp <= 0:
+        raise IllegalActionError(f"Destroyed unit {unit.id} cannot act.")
+    if not unit.can_use_ability():
+        raise IllegalActionError(f"Unit {unit.id} has already used its ability this turn.")
+    ability = UNIT_ABILITY[unit.kind]
+    if ability is Ability.BRACE:
+        return
+    if target is None:
+        raise IllegalActionError(f"{ability.value.title()} requires a target.")
+    if target.hp <= 0:
+        raise IllegalActionError(f"Target {target.id} is already destroyed.")
+    if target.side is unit.side:
+        raise IllegalActionError(f"Unit {unit.id} cannot target friendly unit {target.id}.")
+    distance = unit.pos.manhattan(target.pos)
+    if ability is Ability.MARK:
+        if not (unit.stats.min_range <= distance <= unit.stats.max_range):
+            raise IllegalActionError(
+                f"Target {target.id} is out of range for Mark "
+                f"(range {unit.stats.min_range}-{unit.stats.max_range})."
+            )
+    elif ability is Ability.PUSH and distance != 1:
+        raise IllegalActionError("Push targets an adjacent enemy.")
+
+
 # ---------------------------------------------------------------------------
 # Mutation helpers
 # ---------------------------------------------------------------------------
@@ -206,7 +259,42 @@ def resolve_attack(terrain: Grid, attacker: Unit, defender: Unit) -> int:
     attacker.attacked = True
     damage = compute_damage(terrain, attacker, defender)
     defender.hp = max(0, defender.hp - damage)
+    defender.marked = False  # a mark is consumed by the next hit
     return damage
+
+
+def resolve_ability(
+    terrain: Grid,
+    units: Sequence[Unit],
+    unit: Unit,
+    target: Unit | None = None,
+) -> dict[str, Any]:
+    """Apply the unit's active ability, returning event payload fields."""
+    ability = UNIT_ABILITY[unit.kind]
+    unit.ability_used = True
+    result: dict[str, Any] = {"ability": ability.value}
+    if ability is Ability.BRACE:
+        unit.brace = BRACE_REDUCTION
+        result["brace"] = unit.brace
+    elif ability is Ability.MARK and target is not None:
+        target.marked = True
+        result["target_id"] = target.id
+    elif ability is Ability.PUSH and target is not None:
+        target.hp = max(0, target.hp - PUSH_DAMAGE)
+        result.update({"target_id": target.id, "damage": PUSH_DAMAGE, "target_hp": target.hp})
+        dr = target.pos.r - unit.pos.r
+        dc = target.pos.c - unit.pos.c
+        dest = Pos(target.pos.r + dr, target.pos.c + dc)
+        if (
+            in_bounds(terrain, dest)
+            and is_passable(terrain_at(terrain, dest))
+            and unit_at(units, dest) is None
+        ):
+            target.pos = dest
+            result["pushed_to"] = pos_to_dict(dest)
+        else:
+            result["pushed_to"] = None
+    return result
 
 
 # ---------------------------------------------------------------------------

@@ -149,6 +149,22 @@ class TestWinConditions:
         assert state.player_hold == 0
         assert state.winner is None
 
+    def test_mutual_elimination_is_a_draw(self):
+        state = make_state(
+            flat(5, 5),
+            [
+                {"id": "P0", "side": "P", "kind": "VANGUARD", "r": 2, "c": 2},
+                {"id": "A0", "side": "A", "kind": "VANGUARD", "r": 2, "c": 3},
+            ],
+        )
+        for unit in state.units:
+            unit.hp = 0
+        state._check_victory()
+        assert state.winner is None
+        assert state.draw is True
+        assert state.phase == "FINISHED"
+        assert state.events[-1]["type"] == "draw"
+
     def test_ai_hold_progress_tracked(self):
         rows = flat(7, 7)
         rows[3] = rows[3][:3] + "o" + rows[3][4:]

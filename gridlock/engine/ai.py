@@ -21,7 +21,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from gridlock.engine.models import Pos, Side, Terrain, Unit, terrain_defense
+from gridlock.engine.models import (
+    PUSH_DAMAGE,
+    UNIT_ABILITY,
+    Ability,
+    Pos,
+    Side,
+    Terrain,
+    Unit,
+    terrain_defense,
+)
 from gridlock.engine.rules import (
     attackable_targets,
     compute_damage,
@@ -50,6 +59,9 @@ class AiWeights:
     hold_finish_bonus: float = 500.0
     denial_bonus: float = 40.0
     approach_cost: float = 3.0
+    brace_bonus: float = 6.0
+    mark_bonus: float = 6.0
+    push_bonus: float = 8.0
 
 
 DIFFICULTY_WEIGHTS: dict[str, AiWeights] = {
@@ -62,6 +74,9 @@ DIFFICULTY_WEIGHTS: dict[str, AiWeights] = {
         threat_weight=0.0,
         threat_lethality=0.0,
         objective_pull=1.0,
+        brace_bonus=0.0,
+        mark_bonus=0.0,
+        push_bonus=0.0,
     ),
     "normal": AiWeights(),
     "hard": AiWeights(
@@ -73,6 +88,9 @@ DIFFICULTY_WEIGHTS: dict[str, AiWeights] = {
         threat_weight=3.0,
         objective_pull=2.5,
         denial_bonus=60.0,
+        brace_bonus=8.0,
+        mark_bonus=10.0,
+        push_bonus=12.0,
     ),
 }
 
@@ -246,11 +264,39 @@ def _plan_for_unit(
                         target.id,
                     )
                 )
+        # Ability options from this tile.
+        ability = UNIT_ABILITY[unit.kind]
+        if unit.can_use_ability():
+            if (
+                ability is Ability.BRACE
+                and weights.brace_bonus
+                and dest == unit.pos
+                and unit.hp < unit.stats.max_hp
+                and threat.get(dest, 0.0) < unit.hp
+            ):
+                score = weights.brace_bonus * _exposure(unit) + weights.threat_weight * threat.get(
+                    dest, 0.0
+                ) * 0.5 * _exposure(unit)
+                offer((score, (1, dest.r, dest.c, ""), "ability", dest, None))
+            elif ability is Ability.MARK and weights.mark_bonus:
+                for target in attackable_targets(state.units, unit, from_pos=dest):
+                    score = weights.mark_bonus * max(1, focus.get(target.id, 1))
+                    score += target.stats.armor
+                    offer((score, (1, dest.r, dest.c, target.id), "ability", dest, target.id))
+            elif ability is Ability.PUSH and weights.push_bonus:
+                for target in living_units(state.units, Side.PLAYER):
+                    if dest.manhattan(target.pos) != 1:
+                        continue
+                    dealt = min(PUSH_DAMAGE, target.hp)
+                    score = weights.push_bonus + dealt * weights.aggression * 0.5
+                    if dealt >= target.hp:
+                        score += weights.kill_bonus
+                    offer((score, (1, dest.r, dest.c, target.id), "ability", dest, target.id))
         # Move/hold option: positional value of standing on this tile.
         pos_score = _positional_score(state, unit, dest, weights, threat, objectives)
         if dest == unit.pos:
             pos_score -= 0.5  # slight nudge to act rather than wait
-        offer((pos_score, (1, dest.r, dest.c, ""), "move", dest, None))
+        offer((pos_score, (2, dest.r, dest.c, ""), "move", dest, None))
 
     assert best is not None
     return best
@@ -264,7 +310,7 @@ def take_ai_turn(state: MatchState) -> None:
     objectives = objective_positions(state)
 
     for unit in sorted(living_units(state.units, Side.AI), key=lambda u: u.id):
-        if state.winner is not None:
+        if state.winner is not None or state.draw:
             return
         if unit.ap < 1:
             continue
@@ -274,9 +320,15 @@ def take_ai_turn(state: MatchState) -> None:
         if action == "attack" and dest is not None and target_id is not None:
             if dest != unit.pos:
                 state.ai_move(unit.id, dest.r, dest.c)
-            if state.winner is not None:
+            if state.winner is not None or state.draw:
                 return
             state.ai_attack(unit.id, target_id)
+        elif action == "ability" and dest is not None:
+            if dest != unit.pos:
+                state.ai_move(unit.id, dest.r, dest.c)
+            if state.winner is not None or state.draw:
+                return
+            state.ai_use_ability(unit.id, target_id)
         elif action == "move" and dest is not None:
             if dest != unit.pos:
                 state.ai_move(unit.id, dest.r, dest.c)

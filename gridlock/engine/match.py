@@ -14,7 +14,12 @@ from typing import Any
 from gridlock.engine import ai as ai_module
 from gridlock.engine.maps import get_preset
 from gridlock.engine.models import (
+    ABILITY_DESCRIPTIONS,
+    ABILITY_LABELS,
+    PUSH_DAMAGE,
+    UNIT_ABILITY,
     UNIT_STATS,
+    Ability,
     Pos,
     Side,
     Terrain,
@@ -26,13 +31,16 @@ from gridlock.engine.models import (
 )
 from gridlock.engine.rules import (
     IllegalActionError,
+    ability_targets,
     attackable_targets,
     check_elimination,
     compute_damage,
     reachable_tiles,
+    resolve_ability,
     resolve_attack,
     terrain_at,
     unit_at,
+    validate_ability,
     validate_attack,
     validate_move,
     validate_wait,
@@ -67,6 +75,7 @@ class MatchState:
         self.turn: int = 1
         self.phase: str = "PLAYER"  # PLAYER | AI | FINISHED
         self.winner: Side | None = None
+        self.draw: bool = False
         self.player_hold: int = 0
         self.ai_hold: int = 0
         self.events: list[dict[str, Any]] = []
@@ -133,6 +142,7 @@ class MatchState:
         state.turn = int(data["turn"])
         state.phase = str(data["phase"])
         state.winner = Side(data["winner"]) if data.get("winner") else None
+        state.draw = bool(data.get("draw", False))
         state.player_hold = int(data.get("player_hold", 0))
         state.ai_hold = int(data.get("ai_hold", 0))
         state.events = list(data.get("events", []))
@@ -160,13 +170,14 @@ class MatchState:
         return terrain_label(terrain_at(self.terrain, pos))
 
     def is_player_turn(self) -> bool:
-        return self.phase == "PLAYER" and self.winner is None
+        return self.phase == "PLAYER" and self.winner is None and not self.draw
 
     def orders_for(self, unit_id: str) -> dict[str, Any]:
         """Legal orders available for one unit right now (for UI hints)."""
         unit = self.unit_by_id(unit_id)
+        player_can_act = self.is_player_turn() and unit.side is Side.PLAYER
         moves: list[dict[str, int]] = []
-        if self.is_player_turn() and unit.side is Side.PLAYER and unit.can_move():
+        if player_can_act and unit.can_move():
             moves = [
                 pos_to_dict(pos)
                 for pos in sorted(
@@ -176,7 +187,7 @@ class MatchState:
                 if pos != unit.pos
             ]
         attacks: list[dict[str, Any]] = []
-        if self.is_player_turn() and unit.side is Side.PLAYER and unit.can_attack():
+        if player_can_act and unit.can_attack():
             for target in attackable_targets(self.units, unit):
                 damage = compute_damage(self.terrain, unit, target)
                 attacks.append(
@@ -186,13 +197,30 @@ class MatchState:
                         "lethal": damage >= target.hp,
                     }
                 )
+        ability = UNIT_ABILITY[unit.kind]
+        ability_info: dict[str, Any] = {
+            "kind": ability.value,
+            "name": ABILITY_LABELS[ability],
+            "description": ABILITY_DESCRIPTIONS[ability],
+            "requires_target": ability is not Ability.BRACE,
+            "usable": player_can_act and unit.can_use_ability(),
+            "targets": [],
+        }
+        if ability_info["usable"] and ability is not Ability.BRACE:
+            for target in ability_targets(self.units, unit):
+                entry: dict[str, Any] = {"target_id": target.id, "damage": None, "lethal": False}
+                if ability is Ability.PUSH:
+                    damage = min(PUSH_DAMAGE, target.hp)
+                    entry.update({"damage": damage, "lethal": damage >= target.hp})
+                ability_info["targets"].append(entry)
         on_objective = terrain_at(self.terrain, unit.pos) is Terrain.OBJECTIVE
         return {
             "unit_id": unit_id,
             "moves": moves,
             "attacks": attacks,
+            "ability": ability_info,
             "on_objective": on_objective,
-            "can_wait": self.is_player_turn() and unit.side is Side.PLAYER and unit.ap >= 1,
+            "can_wait": player_can_act and unit.ap >= 1,
         }
 
     # ------------------------------------------------------------------
@@ -266,6 +294,14 @@ class MatchState:
         self._push_undo()
         return self._apply_wait(unit, Side.PLAYER)
 
+    def do_ability(self, unit_id: str, target_id: str | None = None) -> dict[str, Any]:
+        self._require_player_action()
+        unit = self.unit_by_id(unit_id)
+        target = self.unit_by_id(target_id) if target_id is not None else None
+        validate_ability(unit, Side.PLAYER, target)
+        self._push_undo()
+        return self._apply_ability(unit, Side.PLAYER, target)
+
     # ------------------------------------------------------------------
     # Shared action appliers (player + AI)
     # ------------------------------------------------------------------
@@ -310,6 +346,7 @@ class MatchState:
         validate_wait(unit, side)
         unit.moved = True
         unit.attacked = True
+        unit.ability_used = True
         return self._record(
             {
                 "side": side.value,
@@ -317,6 +354,21 @@ class MatchState:
                 "unit_id": unit.id,
             }
         )
+
+    def _apply_ability(self, unit: Unit, side: Side, target: Unit | None) -> dict[str, Any]:
+        validate_ability(unit, side, target)
+        result = resolve_ability(self.terrain, self.units, unit, target)
+        event = self._record(
+            {
+                "side": side.value,
+                "type": "ability",
+                "unit_id": unit.id,
+                "unit_kind": unit.kind.value,
+                **result,
+            }
+        )
+        self._check_victory()
+        return event
 
     # ------------------------------------------------------------------
     # AI action appliers (called by gridlock.engine.ai)
@@ -331,6 +383,11 @@ class MatchState:
     def ai_wait(self, unit_id: str) -> dict[str, Any]:
         return self._apply_wait(self.unit_by_id(unit_id), Side.AI)
 
+    def ai_use_ability(self, unit_id: str, target_id: str | None = None) -> dict[str, Any]:
+        unit = self.unit_by_id(unit_id)
+        target = self.unit_by_id(target_id) if target_id is not None else None
+        return self._apply_ability(unit, Side.AI, target)
+
     # ------------------------------------------------------------------
     # Turn flow
     # ------------------------------------------------------------------
@@ -342,7 +399,7 @@ class MatchState:
         self._record({"side": Side.PLAYER.value, "type": "end_turn"})
 
         self._apply_hold_check(Side.PLAYER)
-        if self.winner is not None:
+        if self.phase == "FINISHED":
             return list(self.events)
 
         self.phase = "AI"
@@ -351,11 +408,11 @@ class MatchState:
                 unit.reset_turn_flags()
         ai_module.take_ai_turn(self)
 
-        if self.winner is not None:
+        if self.phase == "FINISHED":
             return list(self.events)
 
         self._apply_hold_check(Side.AI)
-        if self.winner is not None:
+        if self.phase == "FINISHED":
             return list(self.events)
 
         self.turn += 1
@@ -417,6 +474,12 @@ class MatchState:
             self.phase = "FINISHED"
             self._undo_stack.clear()
             self._record({"side": winner.value, "type": "victory", "winner": winner.value})
+        elif not any(u.hp > 0 for u in self.units):
+            # Mutual annihilation: a draw, not an ongoing match.
+            self.draw = True
+            self.phase = "FINISHED"
+            self._undo_stack.clear()
+            self._record({"side": "", "type": "draw"})
 
     # ------------------------------------------------------------------
     # Serialization
@@ -434,6 +497,7 @@ class MatchState:
             "turn": self.turn,
             "phase": self.phase,
             "winner": self.winner.value if self.winner else None,
+            "draw": self.draw,
             "player_hold": self.player_hold,
             "ai_hold": self.ai_hold,
             "created_at": self.created_at,

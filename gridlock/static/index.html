@@ -64,6 +64,7 @@
 
       <div class="hud-block" id="hud-actions">
         <button id="btn-wait" disabled>Wait (hold)</button>
+        <button id="btn-ability" disabled>Ability</button>
         <button id="btn-undo" disabled>Undo</button>
         <button id="btn-endturn" class="primary" disabled>End Turn ▸</button>
       </div>
@@ -136,6 +137,8 @@
           <li>Press <b>End Turn</b> when you are done; the AI then takes its turn.</li>
         </ol>
         <p><b>Wait</b> skips a unit. <b>Undo</b> reverts your last action during your turn.</p>
+        <p>Each unit also has a unique <b>ability</b> (once per turn, 1 AP). Select a
+          unit to see it in the HUD, then press the ability button.</p>
 
         <h3>Units</h3>
         <table>
@@ -144,6 +147,7 @@
           </thead>
           <tbody id="help-units"></tbody>
         </table>
+        <ul id="help-abilities"></ul>
 
         <h3>Terrain</h3>
         <ul>

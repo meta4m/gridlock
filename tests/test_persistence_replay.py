@@ -190,6 +190,21 @@ class TestReplay:
         victory = {"side": "AI", "type": "victory", "winner": "AI"}
         assert "AI WINS" in describe_event(victory)
 
+    def test_replay_reconstructs_push(self):
+        state = make_state(
+            flat(7, 7),
+            [
+                {"id": "P0", "side": "P", "kind": "TANK", "r": 3, "c": 3},
+                {"id": "A0", "side": "A", "kind": "VANGUARD", "r": 3, "c": 4},
+            ],
+        )
+        initial = state.replay_snapshot()
+        state.do_ability("P0", "A0")
+        snapshot = replay_to(state.events, len(state.events), initial)
+        target = _unit_view(snapshot["units"], "A0")
+        assert (target["r"], target["c"]) == (3, 5)
+        assert target["hp"] == state.unit_by_id("A0").hp
+
     def test_replay_tracks_hold_reset(self):
         """A lost objective hold must be visible to replay, not just live state."""
         rows = flat(7, 7)

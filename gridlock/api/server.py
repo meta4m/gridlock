@@ -18,7 +18,13 @@ from pydantic import BaseModel, Field
 from gridlock.engine.ai import DIFFICULTY_WEIGHTS
 from gridlock.engine.maps import list_presets
 from gridlock.engine.match import HOLD_TURNS_TO_WIN, VALID_DIFFICULTIES, MatchState
-from gridlock.engine.models import UNIT_STATS, terrain_label
+from gridlock.engine.models import (
+    ABILITY_DESCRIPTIONS,
+    ABILITY_LABELS,
+    UNIT_ABILITY,
+    UNIT_STATS,
+    terrain_label,
+)
 from gridlock.engine.replay import describe_event, replay_to
 from gridlock.engine.rules import IllegalActionError
 from gridlock.storage.db import MatchStore, open_store
@@ -27,7 +33,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 #: Bumped on every deploy; shown in the UI so a stale browser session is
 #: instantly identifiable.
-BUILD_TAG = "2026-12-10.3"
+BUILD_TAG = "2026-12-11.1"
 
 
 # ---------------------------------------------------------------------------
@@ -46,7 +52,7 @@ class PosRequest(BaseModel):
 
 
 class ActionRequest(BaseModel):
-    action: str  # move | attack | wait
+    action: str  # move | attack | wait | ability
     unit_id: str
     to: PosRequest | None = None
     target_id: str | None = None
@@ -96,6 +102,10 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
 
     def _persist(state: MatchState) -> None:
         match_store.save_match(state)
+        # Finished matches reload from the DB on demand: don't hold them in
+        # memory forever.
+        if state.winner is not None or state.draw:
+            registry.pop(state.match_id, None)
 
     def _payload(state: MatchState) -> dict[str, Any]:
         terrain_labels = [[terrain_label(t) for t in row] for row in state.terrain]
@@ -112,6 +122,7 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
             "turn": state.turn,
             "phase": state.phase,
             "winner": state.winner.value if state.winner else None,
+            "draw": state.draw,
             "player_hold": state.player_hold,
             "ai_hold": state.ai_hold,
             "hold_turns_to_win": HOLD_TURNS_TO_WIN,
@@ -152,6 +163,14 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
             },
             "ai_weights": {name: weights.__dict__ for name, weights in DIFFICULTY_WEIGHTS.items()},
             "hold_turns_to_win": HOLD_TURNS_TO_WIN,
+            "abilities": {
+                kind.value: {
+                    "ability": UNIT_ABILITY[kind].value,
+                    "name": ABILITY_LABELS[UNIT_ABILITY[kind]],
+                    "description": ABILITY_DESCRIPTIONS[UNIT_ABILITY[kind]],
+                }
+                for kind in UNIT_STATS
+            },
         }
 
     # ------------------------------------------------------------------
@@ -202,6 +221,8 @@ def create_app(store: MatchStore | None = None) -> FastAPI:
                     event = state.do_attack(request.unit_id, request.target_id)
                 elif request.action == "wait":
                     event = state.do_wait(request.unit_id)
+                elif request.action == "ability":
+                    event = state.do_ability(request.unit_id, request.target_id)
                 else:
                     raise IllegalActionError(f"Unknown action '{request.action}'.")
             except IllegalActionError as exc:

@@ -44,6 +44,40 @@ class UnitKind(StrEnum):
     TANK = "TANK"
 
 
+class Ability(StrEnum):
+    """Active abilities, one per unit kind, usable once per turn for 1 AP."""
+
+    BRACE = "BRACE"
+    MARK = "MARK"
+    PUSH = "PUSH"
+
+
+UNIT_ABILITY: dict[UnitKind, Ability] = {
+    UnitKind.VANGUARD: Ability.BRACE,
+    UnitKind.SNIPER: Ability.MARK,
+    UnitKind.TANK: Ability.PUSH,
+}
+
+ABILITY_LABELS: dict[Ability, str] = {
+    Ability.BRACE: "Brace",
+    Ability.MARK: "Mark",
+    Ability.PUSH: "Push",
+}
+
+#: Extra damage dealt to a marked target, then the mark is consumed.
+MARK_BONUS = 2
+#: Flat damage reduction granted by Brace.
+BRACE_REDUCTION = 3
+#: Fixed damage dealt by Push.
+PUSH_DAMAGE = 2
+
+ABILITY_DESCRIPTIONS: dict[Ability, str] = {
+    Ability.BRACE: f"Gain {BRACE_REDUCTION} damage reduction until your next turn.",
+    Ability.MARK: f"Mark an enemy in range: the next attack on it deals +{MARK_BONUS} damage.",
+    Ability.PUSH: (f"Deal {PUSH_DAMAGE} damage to an adjacent enemy and knock it back one tile."),
+}
+
+
 # ---------------------------------------------------------------------------
 # Static data tables
 # ---------------------------------------------------------------------------
@@ -122,6 +156,9 @@ class Unit:
     hp: int
     moved: bool = False
     attacked: bool = False
+    ability_used: bool = False
+    brace: int = 0
+    marked: bool = False
 
     @property
     def stats(self) -> UnitStats:
@@ -129,8 +166,9 @@ class Unit:
 
     @property
     def ap(self) -> int:
-        """Remaining action points (1 for move, 1 for attack, per turn)."""
-        return MAX_AP - int(self.moved) - int(self.attacked)
+        """Remaining action points (move / attack / ability each cost 1)."""
+        spent = int(self.moved) + int(self.attacked) + int(self.ability_used)
+        return max(0, MAX_AP - spent)
 
     def can_move(self) -> bool:
         return self.ap >= 1 and not self.moved
@@ -138,9 +176,16 @@ class Unit:
     def can_attack(self) -> bool:
         return self.ap >= 1 and not self.attacked
 
+    def can_use_ability(self) -> bool:
+        return self.ap >= 1 and not self.ability_used
+
     def reset_turn_flags(self) -> None:
         self.moved = False
         self.attacked = False
+        self.ability_used = False
+        # Temporary effects last at most one full round.
+        self.brace = 0
+        self.marked = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -153,6 +198,9 @@ class Unit:
             "max_hp": self.stats.max_hp,
             "moved": self.moved,
             "attacked": self.attacked,
+            "ability_used": self.ability_used,
+            "brace": self.brace,
+            "marked": self.marked,
             "ap": self.ap,
         }
 
@@ -166,6 +214,9 @@ class Unit:
             hp=int(data["hp"]),
             moved=bool(data.get("moved", False)),
             attacked=bool(data.get("attacked", False)),
+            ability_used=bool(data.get("ability_used", False)),
+            brace=int(data.get("brace", 0)),
+            marked=bool(data.get("marked", False)),
         )
 
 
