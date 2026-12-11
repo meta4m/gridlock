@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/meta4m/gridlock/actions/workflows/ci.yml/badge.svg)](https://github.com/meta4m/gridlock/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![No build step](https://img.shields.io/badge/frontend-vanilla%20JS%2FCSS-brightgreen.svg)](./gridlock/static)
 
 A turn-based tactical grid strategy game for the browser, inspired by
@@ -13,7 +13,7 @@ viewer.
 The backend is the single source of truth for the rules: the frontend never
 decides what is legal, it asks the server for orders and submits actions.
 
-- **Backend** — Python 3.12+, FastAPI, SQLite persistence, pure-rules engine.
+- **Backend** — Python 3.11+, FastAPI, SQLite persistence, pure-rules engine.
 - **Frontend** — dependency-free vanilla JS/CSS, installable as a PWA. No
   bundler, no framework, no build step.
 - **Designed for low-end machines** (4 GB RAM laptops): light tooling, small
@@ -47,7 +47,7 @@ decides what is legal, it asks the server for orders and submits actions.
 
 ## Quick start
 
-Requirements: Python 3.12+ and a virtualenv.
+Requirements: Python 3.11+ and a virtualenv.
 
 ```bash
 python3 -m venv .venv
@@ -218,6 +218,36 @@ project (there is nothing to bundle), so local checks are the whole loop.
 
 See [AGENTS.md](./AGENTS.md) for the engineering rules and
 [CICD.md](./CICD.md) for the inherited CI/CD standards.
+
+---
+
+## Credits & stack
+
+**Agents and models**
+
+- **Initial scaffolding and the first playable version** were built by
+  **QWEN4-35B**, self-hosted on Google Colab. The game started as a small
+  experiment to try out that model.
+- **Polishing, gameplay depth, and engineering hardening** (unit abilities,
+  AI-turn playback, draw handling, registry eviction, PWA support, tests and
+  docs) were done by the **OpenCode** coding agent running
+  **SubQ Savant 1.4** (`subq-savant-1.4`, SubQ AI).
+
+**Complete stack**
+
+| Layer | Technology |
+| --- | --- |
+| Backend language | Python 3.11+ |
+| Web framework | FastAPI + Uvicorn |
+| Validation / serialization | Pydantic |
+| Persistence | SQLite via the standard-library `sqlite3` |
+| Frontend | Vanilla JavaScript (ES2020+) and CSS — no framework, no bundler, no build step |
+| PWA | Web App Manifest + Service Worker (`sw.js`) |
+| Testing | pytest + httpx (`TestClient`) |
+| Linting / formatting | Ruff |
+| Static typing | mypy (`disallow_untyped_defs`) |
+| CI | GitHub Actions (`.github/workflows/ci.yml`) |
+| License | MIT |
 
 ---
 
